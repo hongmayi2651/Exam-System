@@ -40,7 +40,7 @@ $home = isset($homeMap[$u['role']]) ? $homeMap[$u['role']] : 'index.php';
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>修改密码</title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
 <div class="topbar">

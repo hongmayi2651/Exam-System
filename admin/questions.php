@@ -103,7 +103,7 @@ if ($act === 'edit' && $id) {
 /* 列表筛选 */
 $ft = get('ft', '');
 $kw = get('kw', '');
-$where = '1=1';
+$where = 'archived_at IS NULL';
 $params = array();
 if ($ft !== '' && in_array($ft, type_list(), true)) {
     $where .= ' AND type = ?';
@@ -118,7 +118,7 @@ if ($kw !== '') {
 $list = db_all("SELECT * FROM questions WHERE $where
                  ORDER BY FIELD(type,'single','judge','short','practical'), id ASC", $params);
 $counts = array();
-foreach (db_all('SELECT type, COUNT(*) c FROM questions GROUP BY type') as $r) {
+foreach (db_all('SELECT type, COUNT(*) c FROM questions WHERE archived_at IS NULL GROUP BY type') as $r) {
     $counts[$r['type']] = (int)$r['c'];
 }
 $total = array_sum($counts);
@@ -131,7 +131,7 @@ $isForm = ($act === 'new' || ($act === 'edit' && $edit));
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>题库管理</title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
 <div class="topbar">

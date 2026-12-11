@@ -4,11 +4,35 @@
  */
 defined('APP_ROOT') or exit('Access denied');
 
+/**
+ * 合并“本卷内容覆盖”和题库原文。
+ * content_json 只覆盖内容字段，题型与 question_id 仍沿用题库。
+ */
+function prepare_exam_question_row($r)
+{
+    $override = jdec(isset($r['content_json']) ? $r['content_json'] : '', array());
+    $fields = array(
+        'chapter', 'topic', 'difficulty', 'stem', 'options', 'answer',
+        'analysis', 'ref_answer', 'rubric', 'pract_steps', 'pract_shots',
+    );
+    foreach ($fields as $field) {
+        if (array_key_exists($field, $override)) {
+            $r[$field] = $override[$field];
+        }
+    }
+    $r['is_customized'] = !empty($override);
+    $r['options']       = is_array($r['options']) ? $r['options'] : jdec($r['options']);
+    $r['rubric']        = is_array($r['rubric']) ? $r['rubric'] : jdec($r['rubric']);
+    $r['pract_shots']   = is_array($r['pract_shots']) ? $r['pract_shots'] : jdec($r['pract_shots']);
+    return $r;
+}
+
 /** 取考试的试卷题目（含题目本体），按 seq 排序 */
 function exam_questions($examId)
 {
     $rows = db_all(
-        'SELECT q.*, eq.seq, eq.score AS exam_score, eq.section
+        'SELECT q.*, eq.id AS exam_question_id, eq.seq, eq.score AS exam_score,
+                eq.section, eq.content_json
            FROM exam_questions eq
            JOIN questions q ON q.id = eq.question_id
           WHERE eq.exam_id = ?
@@ -16,12 +40,116 @@ function exam_questions($examId)
         array($examId)
     );
     foreach ($rows as &$r) {
-        $r['options']     = jdec($r['options']);
-        $r['rubric']      = jdec($r['rubric']);
-        $r['pract_shots'] = jdec($r['pract_shots']);
+        $r = prepare_exam_question_row($r);
     }
     unset($r);
     return $rows;
+}
+
+/** 取本卷中的一道题；不存在返回 null */
+function exam_question_detail($examId, $questionId)
+{
+    $r = db_one(
+        'SELECT q.*, eq.id AS exam_question_id, eq.seq, eq.score AS exam_score,
+                eq.section, eq.content_json
+           FROM exam_questions eq
+           JOIN questions q ON q.id = eq.question_id
+          WHERE eq.exam_id = ? AND eq.question_id = ?',
+        array($examId, $questionId)
+    );
+    return $r ? prepare_exam_question_row($r) : null;
+}
+
+/** 题目/分值调整后，刷新已有考生的客观分与汇总分 */
+function refresh_exam_scores($examId)
+{
+    $students = db_all(
+        'SELECT student_id, status FROM exam_students WHERE exam_id = ?',
+        array($examId)
+    );
+    foreach ($students as $s) {
+        if (in_array($s['status'], array('submitted', 'graded'), true)) {
+            $sid = (int)$s['student_id'];
+            recalc_objective($examId, $sid);
+            recalc_total($examId, $sid);
+        }
+    }
+}
+
+/** 按 单选→判断→简答→实操 重新连续编号 */
+function resequence_exam_questions($examId)
+{
+    $rows = db_all(
+        "SELECT id FROM exam_questions
+          WHERE exam_id = ?
+          ORDER BY FIELD(section,'single','judge','short','practical'), seq ASC, id ASC",
+        array($examId)
+    );
+    $seq = 1;
+    foreach ($rows as $r) {
+        db_exec('UPDATE exam_questions SET seq=? WHERE id=?', array($seq++, (int)$r['id']));
+    }
+}
+
+/** 为某生生成稳定且独立的题序和选项顺序 */
+function student_exam_questions($examId, $studentId)
+{
+    $es = get_exam_student($examId, $studentId);
+    if (!$es) {
+        return array();
+    }
+    if (empty($es['random_seed']) || empty($es['option_seed'])) {
+        $randomSeed = bin2hex(random_bytes(16));
+        $optionSeed = bin2hex(random_bytes(16));
+        db_exec('UPDATE exam_students SET random_seed = ?, option_seed = ? WHERE id = ?',
+            array($randomSeed, $optionSeed, $es['id']));
+        $es['random_seed'] = $randomSeed;
+        $es['option_seed'] = $optionSeed;
+    }
+
+    $rows = exam_questions($examId);
+    $grouped = array();
+    foreach ($rows as $q) {
+        $grouped[$q['section']][] = $q;
+    }
+
+    $ordered = array();
+    foreach (array('single', 'judge', 'short', 'practical') as $section) {
+        if (empty($grouped[$section])) {
+            continue;
+        }
+        $group = $grouped[$section];
+        usort($group, function ($a, $b) use ($es) {
+            $ha = sha1($es['random_seed'] . '|q|' . $a['id']);
+            $hb = sha1($es['random_seed'] . '|q|' . $b['id']);
+            if ($ha === $hb) {
+                return (int)$a['id'] - (int)$b['id'];
+            }
+            return strcmp($ha, $hb);
+        });
+
+        foreach ($group as &$q) {
+            if ($q['type'] === 'single' && is_array($q['options']) && count($q['options']) > 1) {
+                usort($q['options'], function ($a, $b) use ($es, $q) {
+                    $ha = sha1($es['option_seed'] . '|o|' . $q['id'] . '|' . $a['k']);
+                    $hb = sha1($es['option_seed'] . '|o|' . $q['id'] . '|' . $b['k']);
+                    if ($ha === $hb) {
+                        return strcmp((string)$a['k'], (string)$b['k']);
+                    }
+                    return strcmp($ha, $hb);
+                });
+            }
+        }
+        unset($q);
+        $ordered = array_merge($ordered, $group);
+    }
+
+    $seq = 1;
+    foreach ($ordered as &$q) {
+        $q['random_seq'] = $seq++;
+    }
+    unset($q);
+    return $ordered;
 }
 
 /** 考试基本信息 */
@@ -123,11 +251,19 @@ function recalc_total($examId, $studentId)
         array($examId)
     );
     $gradedCount = (int)db_val(
-        'SELECT COUNT(*) FROM grading WHERE exam_id = ? AND student_id = ?',
+        "SELECT COUNT(*)
+           FROM grading g
+           JOIN exam_questions eq ON eq.exam_id = g.exam_id AND eq.question_id = g.question_id
+          WHERE g.exam_id = ? AND g.student_id = ?
+            AND eq.section IN ('short','practical')",
         array($examId, $studentId), 0
     );
     $gradedSum = (float)db_val(
-        'SELECT COALESCE(SUM(score),0) FROM grading WHERE exam_id = ? AND student_id = ?',
+        "SELECT COALESCE(SUM(g.score),0)
+           FROM grading g
+           JOIN exam_questions eq ON eq.exam_id = g.exam_id AND eq.question_id = g.question_id
+          WHERE g.exam_id = ? AND g.student_id = ?
+            AND eq.section IN ('short','practical')",
         array($examId, $studentId), 0
     );
 
@@ -191,6 +327,9 @@ function finalize_exam($examId, $studentId, $type = 'manual')
     recalc_objective($examId, $studentId);
     db_exec("UPDATE exam_students SET status = 'submitted', submit_at = ?, submit_type = ? WHERE id = ?",
         array(now(), $type, $es['id']));
+    db_exec('UPDATE exam_device_locks SET submitted_at=?, last_seen_at=?
+              WHERE exam_id=? AND student_id=?',
+        array(now(), now(), $examId, $studentId));
     recalc_total($examId, $studentId);
     log_event('submit', '交卷（' . $type . '）', $examId, $studentId);
     return true;

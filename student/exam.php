@@ -21,6 +21,10 @@ if ($exam['status'] !== 'running') {
     $t = $exam['status'] === 'ready' ? '尚未开考' : ($exam['status'] === 'finished' ? '考试已结束' : '考试未发布');
     exit('<div style="font:14px/1.8 Microsoft YaHei;padding:40px">' . htmlspecialchars($t) . '，暂时不能答题。<br><a href="index.php">返回</a></div>');
 }
+ensure_exam_device_cookie();
+if (!claim_exam_device($examId, (int)$u['id'])) {
+    exit('<div style="font:14px/1.8 Microsoft YaHei;padding:40px">此浏览器终端已关联本场考试中的其他考生。请退出后重新登录，并由教师输入授权口令。<br><a href="index.php">返回登录</a></div>');
+}
 
 /* 首次进入：写入开始时刻与个人截止时刻 */
 if ($es['status'] === 'assigned' || empty($es['start_at'])) {
@@ -38,13 +42,29 @@ if ($es['status'] === 'assigned' || empty($es['start_at'])) {
 
 $remaining = remaining_seconds($es, $exam);
 if ($remaining <= 0) {
-    /* 统一走 lib/grading.php 的收卷逻辑，避免在此处重复实现 */
-    finalize_exam($examId, $u['id'], 'timeout');
+    recalc_objective($examId, $u['id']);
+    db_exec("UPDATE exam_students SET status='submitted', submit_at=?, submit_type='timeout' WHERE id=?",
+        array(now(), $es['id']));
+    recalc_total($examId, $u['id']);
     flash('考试时间已到，系统已自动交卷。', 'warn');
     redirect('student/result.php?id=' . $examId . '&auto=1');
 }
 
-$questions = exam_questions($examId);
+$questions = student_exam_questions($examId, $u['id']);
+foreach ($questions as &$personalQ) {
+    $personalQ['stem'] = personalize_exam_text($personalQ['stem'], $u);
+    $personalQ['pract_steps'] = personalize_exam_text($personalQ['pract_steps'], $u);
+    $personalQ['ref_answer'] = personalize_exam_text($personalQ['ref_answer'], $u);
+    if (isset($personalQ['pract_shots']) && is_array($personalQ['pract_shots'])) {
+        foreach ($personalQ['pract_shots'] as &$shot) {
+            if (isset($shot['desc'])) {
+                $shot['desc'] = personalize_exam_text($shot['desc'], $u);
+            }
+        }
+        unset($shot);
+    }
+}
+unset($personalQ);
 $answers   = student_answers($examId, $u['id']);
 $atts      = array();
 foreach (student_uploads($examId, $u['id']) as $f) {
@@ -68,7 +88,7 @@ $upMb      = (int)setting('upload_max_mb', $CONFIG['site']['upload_max_mb']);
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>答题 · <?php echo h($exam['title']); ?></title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
 
@@ -76,7 +96,7 @@ $upMb      = (int)setting('upload_max_mb', $CONFIG['site']['upload_max_mb']);
   <div>
     <div class="title"><?php echo h($exam['title']); ?></div>
     <div class="meta">
-      <?php echo h($u['name']); ?>　<?php echo h($u['username']); ?>
+      <?php echo h($u['name']); ?>　<?php echo h($u['username']); ?>　
       共 <?php echo count($questions); ?> 题 / <?php echo fmt_num($totalScore); ?> 分
     </div>
   </div>
@@ -111,7 +131,7 @@ $upMb      = (int)setting('upload_max_mb', $CONFIG['site']['upload_max_mb']);
     <div class="qcard <?php echo ($a !== '' || $myAtts) ? 'done' : ''; ?>" id="q<?php echo $qid; ?>"
          data-qid="<?php echo $qid; ?>" data-type="<?php echo h($q['type']); ?>">
       <div class="qhead">
-        <span class="qno">第 <?php echo (int)$q['seq']; ?> 题</span>
+        <span class="qno">第 <?php echo (int)(isset($q['random_seq']) ? $q['random_seq'] : $q['seq']); ?> 题</span>
         <span class="badge blue"><?php echo h(type_label($q['type'])); ?></span>
         <span class="qscore">本题 <?php echo fmt_num($q['exam_score']); ?> 分</span>
         <?php if ($q['topic']): ?><span class="badge gray"><?php echo h($q['topic']); ?></span><?php endif; ?>
@@ -196,7 +216,7 @@ $upMb      = (int)setting('upload_max_mb', $CONFIG['site']['upload_max_mb']);
             $hasAtt = !empty($atts[$qid]);
         ?>
           <a href="#q<?php echo $qid; ?>" data-qid="<?php echo $qid; ?>"
-             class="<?php echo ($a2 !== '' || $hasAtt) ? 'done' : ''; ?>"><?php echo (int)$q['seq']; ?></a>
+             class="<?php echo ($a2 !== '' || $hasAtt) ? 'done' : ''; ?>"><?php echo (int)(isset($q['random_seq']) ? $q['random_seq'] : $q['seq']); ?></a>
         <?php endforeach; ?>
       </div>
       <div class="legend">
@@ -234,6 +254,6 @@ window.EXAM = {
   upMb:      <?php echo $upMb; ?>
 };
 </script>
-<script src="<?php echo h(base_url('assets/js/exam.js')); ?>"></script>
+<script src="<?php echo h(asset_url('assets/js/exam.js')); ?>"></script>
 </body>
 </html>

@@ -6,6 +6,13 @@ require dirname(__DIR__) . '/lib/bootstrap.php';
 $u = require_login(array('teacher', 'admin'));
 
 $examList = db_all('SELECT * FROM exams ORDER BY id DESC');
+$classes = db_all(
+    'SELECT c.id,c.name,COUNT(u.id) AS student_count
+       FROM classes c
+       LEFT JOIN users u ON u.class_id=c.id AND u.role="student" AND u.status=1
+      GROUP BY c.id,c.name
+      ORDER BY c.id'
+);
 $examId   = (int)get('exam_id', 0);
 if ($examId === 0 && $examList) {
     $examId = (int)$examList[0]['id'];
@@ -62,7 +69,7 @@ $blurLimit = (int)setting('blur_limit', 5);
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>考试看板</title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
 <div class="topbar">
@@ -122,9 +129,21 @@ $blurLimit = (int)setting('blur_limit', 5);
           <?php echo csrf_field(); ?>
           <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
           <input type="hidden" name="do" value="open">
-          <button class="btn" onclick="return confirm('现在开考？全体考生将开始计时 <?php echo (int)$exam['duration_min']; ?> 分钟。')">开 考</button>
+          <div class="form-row" style="margin:0 0 10px">
+            <label class="lbl">本场考试班级（可多选）</label>
+            <div class="flex gap10" style="flex-wrap:wrap">
+              <?php foreach ($classes as $c): ?>
+                <label class="opt" style="padding:6px 12px;margin:0">
+                  <input type="checkbox" name="class_ids[]" value="<?php echo (int)$c['id']; ?>">
+                  <span><?php echo h($c['name']); ?>（<?php echo (int)$c['student_count']; ?> 人）</span>
+                </label>
+              <?php endforeach; ?>
+              <?php if (!$classes): ?><span class="small muted">暂无班级，可先沿用已分配考生名单。</span><?php endif; ?>
+            </div>
+            <div class="hint">所选班级的启用学生会追加到本场考生名单，已有逐人分配不会删除。开考后计时开始，无法暂停。</div>
+          </div>
+          <button class="btn" onclick="return confirm('现在开考？已分配考生将开始计时 <?php echo (int)$exam['duration_min']; ?> 分钟。')">开 考</button>
         </form>
-        <span class="small muted">开考后计时开始，无法暂停。</span>
       <?php elseif ($exam['status'] === 'running'): ?>
         <form method="post" action="exam_action.php" style="display:inline">
           <?php echo csrf_field(); ?>
@@ -148,7 +167,23 @@ $blurLimit = (int)setting('blur_limit', 5);
       <a class="btn ghost" href="export.php?exam_id=<?php echo $examId; ?>&fmt=xls">导出成绩 Excel</a>
       <a class="btn ghost" href="preview.php?exam_id=<?php echo $examId; ?>">试卷预览</a>
       <a class="btn ghost" href="pack_papers.php?exam_id=<?php echo $examId; ?>">打包下载全班答卷</a>
+      <a class="btn ghost" href="risk.php?exam_id=<?php echo $examId; ?>">风险复核</a>
       <a class="btn" href="grade.php?exam_id=<?php echo $examId; ?>">进入阅卷</a>
+    </div>
+
+    <div class="card">
+      <h2>终端切换授权口令</h2>
+      <p class="small muted">学生在同一浏览器终端切换到另一位本场考生时，需要教师授权。请在首次考试前设置口令（6–12 位数字）；修改后立即生效。系统只保存口令哈希，不预置共享口令，也不会回显。</p>
+      <form method="post" action="exam_action.php" class="inline">
+        <?php echo csrf_field(); ?>
+        <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
+        <input type="hidden" name="do" value="change_device_code">
+        <input class="input" type="password" name="new_code" inputmode="numeric" pattern="[0-9]{6,12}"
+               minlength="6" maxlength="12" placeholder="新口令：6–12 位数字" required>
+        <input class="input" type="password" name="confirm_code" inputmode="numeric" pattern="[0-9]{6,12}"
+               minlength="6" maxlength="12" placeholder="再次输入新口令" required>
+        <button class="btn ghost" type="submit">设置 / 更换口令</button>
+      </form>
     </div>
 
     <div class="card">

@@ -26,19 +26,26 @@ if (!$students) {
         . $examId . '">返回看板</a></div>');
 }
 
-/* 主观题列表（简答 + 实操） */
-$subQs = db_all(
-    "SELECT q.id, q.type, q.stem, q.rubric, q.ref_answer, q.pract_steps, eq.seq, eq.score
-       FROM exam_questions eq JOIN questions q ON q.id = eq.question_id
-      WHERE eq.exam_id = ? AND eq.section IN ('short','practical')
-      ORDER BY eq.seq ASC",
-    array($examId)
-);
+/* 主观题列表（简答 + 实操），统一读取本卷题目覆盖内容 */
+$subQs = array();
+foreach (exam_questions($examId) as $q) {
+    if (in_array($q['type'], array('short', 'practical'), true)) {
+        $q['score'] = $q['exam_score'];
+        $subQs[] = $q;
+    }
+}
 $totalQs = count($subQs);
 
 /* 每个考生已评题数（一次性查出来，避免循环里反复查） */
 $doneMap = array();
-foreach (db_all('SELECT student_id, COUNT(*) c FROM grading WHERE exam_id = ? GROUP BY student_id', array($examId)) as $r) {
+foreach (db_all(
+    "SELECT g.student_id, COUNT(*) c
+       FROM grading g
+       JOIN exam_questions eq ON eq.exam_id = g.exam_id AND eq.question_id = g.question_id
+      WHERE g.exam_id = ? AND eq.section IN ('short','practical')
+      GROUP BY g.student_id",
+    array($examId)
+) as $r) {
     $doneMap[(int)$r['student_id']] = (int)$r['c'];
 }
 
@@ -79,13 +86,22 @@ if (!$cur && $subQs) {
 }
 $curId = $cur ? (int)$cur['id'] : 0;
 
-$rubric     = $cur ? jdec($cur['rubric']) : array();
+$rubric     = $cur && is_array($cur['rubric']) ? $cur['rubric'] : array();
 $myAnswer   = isset($answers[$curId]) ? (string)$answers[$curId]['answer_text'] : '';
 $myAtts     = isset($atts[$curId]) ? $atts[$curId] : array();
 $curGrading = isset($graded[$curId]) ? $graded[$curId] : null;
 $itemScores = $curGrading ? jdec($curGrading['item_scores']) : array();
 
-$gradedCount   = count($graded);
+$subIds = array();
+foreach ($subQs as $sq) {
+    $subIds[(int)$sq['id']] = true;
+}
+$gradedCount = 0;
+foreach ($graded as $gradedQid => $ignored) {
+    if (isset($subIds[$gradedQid])) {
+        $gradedCount++;
+    }
+}
 $doneStudents  = 0;
 foreach ($students as $s) {
     if ($s['status'] === 'graded') { $doneStudents++; }
@@ -98,7 +114,7 @@ $f = take_flash();
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>阅卷 · <?php echo h($exam['title']); ?></title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
 
@@ -175,6 +191,7 @@ $f = take_flash();
       <div class="card">
         <div class="flex aic gap10 mb10" style="flex-wrap:wrap">
           <span class="badge blue"><?php echo h(type_label($cur['type'])); ?></span>
+          <?php if (!empty($cur['is_customized'])): ?><span class="badge orange">本卷已修改</span><?php endif; ?>
           <span class="small muted">第 <?php echo (int)$cur['seq']; ?> 题 · 满分
             <?php echo fmt_num($cur['score']); ?> 分</span>
         </div>

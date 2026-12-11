@@ -19,8 +19,13 @@ if (!$questions) {
         . '<a href="index.php?exam_id=' . $examId . '">返回看板</a></div>');
 }
 
-/* 本系统只有四种题型，直接复用 lib/helpers.php 的统一映射，避免编号漂移 */
-$sectionTitle = section_titles();
+$sectionTitle = array(
+    'single'    => '一、单项选择题',
+    'multi'     => '二、多项选择题',
+    'judge'     => '三、判断题',
+    'short'     => '四、简答题',
+    'practical' => '五、实操题',
+);
 $totalScore = 0;
 foreach ($questions as $q) {
     $totalScore += (float)$q['exam_score'];
@@ -32,7 +37,7 @@ foreach ($questions as $q) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>试卷预览 · <?php echo h($exam['title']); ?></title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
 
@@ -79,11 +84,20 @@ foreach ($questions as $q) {
         <span class="badge blue"><?php echo h(type_label($q['type'])); ?></span>
         <span class="qscore">满分 <?php echo $score; ?> 分</span>
         <?php if ($q['topic']): ?><span class="badge gray"><?php echo h($q['topic']); ?></span><?php endif; ?>
+        <?php if (!empty($q['is_customized'])): ?><span class="badge orange">本卷已修改</span><?php endif; ?>
       </div>
 
       <div class="stem"><?php echo h($q['stem']); ?></div>
 
       <?php if ($q['type'] === 'single'): ?>
+        <?php foreach ($q['options'] as $op): ?>
+          <div class="opt">
+            <span class="k"><?php echo h($op['k']); ?></span>
+            <span><?php echo h($op['t']); ?></span>
+          </div>
+        <?php endforeach; ?>
+
+      <?php elseif ($q['type'] === 'multi'): ?>
         <?php foreach ($q['options'] as $op): ?>
           <div class="opt">
             <span class="k"><?php echo h($op['k']); ?></span>
@@ -102,13 +116,13 @@ foreach ($questions as $q) {
       <?php else: /* practical */ ?>
         <?php if ($q['pract_steps']): ?>
           <div class="card tight" style="background:#fbfcff;border:1px solid #e6eaf2;margin-bottom:14px">
-            <div class="small" style="color:#5b6472;font-weight:600;margin-bottom:4px">任务要求</div>
+            <div class="small" style="color:#5b6472;font-weight:600;margin-bottom:6px">任务要求</div>
             <div class="pre small"><?php echo h($q['pract_steps']); ?></div>
           </div>
         <?php endif; ?>
 
         <?php if ($q['pract_shots']): ?>
-          <div class="small" style="color:#5b6472;font-weight:600;margin-bottom:6px">需提交的截图 / 附件</div>
+          <div class="small" style="color:#5b6472;font-weight:600;margin-bottom:6px">需提交的截图</div>
           <div class="shot-list" style="margin-bottom:12px">
             <?php foreach ($q['pract_shots'] as $s): ?>
               <span class="item"><?php echo h($s['no']); ?> <?php echo h($s['desc']); ?></span>
@@ -119,7 +133,7 @@ foreach ($questions as $q) {
         <textarea class="input" rows="4" readonly
                   placeholder="简要写出你的操作思路或遇到的报错（选填，但建议写，便于教师核对）。"></textarea>
 
-        <div class="small muted" style="margin-top:10px">此处为学生上传截图 / 附件区域（预览不显示上传控件）</div>
+        <div class="small muted" style="margin-top:10px">此处为学生上传截图区域（预览不显示上传控件）</div>
       <?php endif; ?>
     </div>
     <?php endforeach; ?>

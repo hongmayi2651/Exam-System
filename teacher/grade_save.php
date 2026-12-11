@@ -16,18 +16,17 @@ $qid     = (int)post('qid');
 $comment = post('comment');
 $goNext  = post('next', '1') === '1';
 
-$eq = db_one('SELECT eq.score, q.rubric, q.type FROM exam_questions eq JOIN questions q ON q.id = eq.question_id
-              WHERE eq.exam_id = ? AND eq.question_id = ?', array($examId, $qid));
+$eq = exam_question_detail($examId, $qid);
 if (!$eq) {
     flash('题目不属于本卷', 'err');
     redirect('teacher/grade.php?exam_id=' . $examId . '&sid=' . $sid);
 }
 
-$full  = (float)$eq['score'];
+$full  = (float)$eq['exam_score'];
 $items = isset($_POST['items']) && is_array($_POST['items']) ? $_POST['items'] : array();
 
 // 规范化：每项 0~该评分点上限，合计不超过满分
-$rubric = jdec($eq['rubric']);
+$rubric = is_array($eq['rubric']) ? $eq['rubric'] : array();
 $clean  = array();
 $sum    = 0.0;
 foreach ($items as $k => $v) {
@@ -72,9 +71,12 @@ flash('已保存：本题 ' . fmt_num($sum) . ' 分'
 $nextQid = 0;
 $nextSid = $sid;
 if ($goNext) {
-    $subQs = db_all("SELECT q.id FROM exam_questions eq JOIN questions q ON q.id = eq.question_id
-                      WHERE eq.exam_id = ? AND eq.section IN ('short','practical') ORDER BY eq.seq ASC",
-        array($examId));
+    $subQs = array();
+    foreach (exam_questions($examId) as $q) {
+        if (in_array($q['type'], array('short', 'practical'), true)) {
+            $subQs[] = array('id' => $q['id']);
+        }
+    }
     $done = array();
     foreach (db_all('SELECT question_id FROM grading WHERE exam_id = ? AND student_id = ?', array($examId, $sid)) as $g) {
         $done[(int)$g['question_id']] = true;

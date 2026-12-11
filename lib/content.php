@@ -71,8 +71,8 @@ function text_to_shots($text)
         $ln = trim($ln);
         if ($ln === '') continue;
         $no = isset($marks[$i]) ? $marks[$i] : ('(' . ($i + 1) . ')');
-        // 已自带序号则沿用
-        if (preg_match('/^([①②③④⑤⑥⑦⑧⑨⑩])\s*(.+)$/u', $ln, $m)) {
+        // 已自带序号则沿用（兼容 ① 与 （1）/(1)）
+        if (preg_match('/^([①②③④⑤⑥⑦⑧⑨⑩]|[（(][0-9]+[）)])\s*(.+)$/u', $ln, $m)) {
             $no = $m[1];
             $ln = $m[2];
         }

@@ -62,11 +62,137 @@ function is_ajax()
         || (isset($_SERVER['CONTENT_TYPE']) && strpos($_SERVER['CONTENT_TYPE'], 'application/json') !== false);
 }
 
+/** Ensure a persistent browser-terminal token exists; it is deliberately not cleared on logout. */
+function ensure_exam_device_cookie()
+{
+    $name = 'LNXEXAMDEVICE';
+    if (isset($_COOKIE[$name]) && preg_match('/^[a-f0-9]{64}$/', $_COOKIE[$name])) {
+        return true;
+    }
+
+    $token = bin2hex(random_bytes(32));
+    $secure = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    setcookie($name, $token, time() + 31536000, '/', '', $secure, true);
+    $_COOKIE[$name] = $token;
+    return false;
+}
+
+function exam_device_hash()
+{
+    $token = isset($_COOKIE['LNXEXAMDEVICE']) ? (string)$_COOKIE['LNXEXAMDEVICE'] : '';
+    return preg_match('/^[a-f0-9]{64}$/', $token) ? hash('sha256', $token) : '';
+}
+
+/**
+ * Claim this browser terminal for a student in a running exam.
+ * Returns false if another student's lock already owns this terminal.
+ */
+function claim_exam_device($examId, $studentId)
+{
+    $deviceHash = exam_device_hash();
+    if ($deviceHash === '') {
+        return false;
+    }
+
+    db_exec(
+        'INSERT IGNORE INTO exam_device_locks
+            (exam_id,device_hash,student_id,started_at,last_seen_at)
+         VALUES (?,?,?,?,?)',
+        array($examId, $deviceHash, $studentId, now(), now())
+    );
+    $lock = db_one('SELECT student_id FROM exam_device_locks WHERE exam_id=? AND device_hash=?',
+        array($examId, $deviceHash));
+    if (!$lock || (int)$lock['student_id'] !== (int)$studentId) {
+        return false;
+    }
+    db_exec('UPDATE exam_device_locks SET last_seen_at=? WHERE exam_id=? AND device_hash=?',
+        array(now(), $examId, $deviceHash));
+    return true;
+}
+
+/**
+ * Check whether this browser terminal is already associated with another
+ * student in an exam the new student is assigned to.
+ */
+function authorize_exam_device_login($studentId, $deviceHash, $teacherCode)
+{
+    if ($deviceHash === '') {
+        return array(false, '浏览器设备识别不可用，请启用 Cookie 后重试', false);
+    }
+
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $conflicts = db_all(
+            "SELECT l.exam_id,l.device_hash,l.student_id,l.failed_attempts,l.locked_until
+               FROM exam_device_locks l
+               JOIN exams e ON e.id=l.exam_id AND e.status='running'
+               JOIN exam_students target_es
+                 ON target_es.exam_id=l.exam_id AND target_es.student_id=?
+                AND target_es.status IN ('assigned','ongoing')
+              WHERE l.device_hash=? AND l.student_id<>?
+              FOR UPDATE",
+            array($studentId, $deviceHash, $studentId)
+        );
+        if (!$conflicts) {
+            $pdo->commit();
+            return array(true, '', false);
+        }
+
+        foreach ($conflicts as $conflict) {
+            if ($conflict['locked_until'] && strtotime($conflict['locked_until']) > time()) {
+                $pdo->commit();
+                return array(false, '教师授权口令尝试次数过多，请稍后再试或联系教师', true);
+            }
+        }
+
+        $codeHash = setting('teacher_switch_code_hash', '');
+        if ($codeHash === '') {
+            $pdo->rollBack();
+            return array(false, '尚未设置教师授权口令，请先由教师登录考试看板设置', false);
+        }
+        if ($teacherCode === '') {
+            $pdo->commit();
+            return array(false, '该终端已关联其他考生，请输入教师授权口令后继续', true);
+        }
+        if (!password_verify($teacherCode, $codeHash)) {
+            foreach ($conflicts as $conflict) {
+                $attempts = (int)$conflict['failed_attempts'] + 1;
+                db_exec(
+                    'UPDATE exam_device_locks
+                        SET failed_attempts=?, locked_until=IF(? >= 5, DATE_ADD(?, INTERVAL 15 MINUTE), NULL)
+                      WHERE exam_id=? AND device_hash=?',
+                    array($attempts, $attempts, now(), $conflict['exam_id'], $deviceHash)
+                );
+            }
+            $pdo->commit();
+            return array(false, '教师授权口令错误', true);
+        }
+
+        foreach ($conflicts as $conflict) {
+            db_exec(
+                'UPDATE exam_device_locks
+                    SET student_id=?, started_at=?, submitted_at=NULL, last_seen_at=?,
+                        failed_attempts=0, locked_until=NULL
+                  WHERE exam_id=? AND device_hash=?',
+                array($studentId, now(), now(), $conflict['exam_id'], $deviceHash)
+            );
+        }
+        $pdo->commit();
+        return array(true, '', false);
+    } catch (Exception $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
 /**
  * 登录校验
  * @return array [ok(bool), msg(string), user(array|null)]
  */
-function do_login($username, $password)
+function do_login($username, $password, $deviceHash = '', $teacherCode = '')
 {
     $u = db_one('SELECT * FROM users WHERE username = ?', array($username));
     if (!$u) {
@@ -77,6 +203,14 @@ function do_login($username, $password)
     }
     if (!password_verify($password, $u['password'])) {
         return array(false, '账号或密码错误', null);
+    }
+
+    if ($u['role'] === 'student') {
+        list($deviceAllowed, $deviceMessage, $needsTeacherCode) =
+            authorize_exam_device_login((int)$u['id'], $deviceHash, $teacherCode);
+        if (!$deviceAllowed) {
+            return array(false, $deviceMessage, null, $needsTeacherCode);
+        }
     }
 
     $token = bin2hex(random_bytes(16));

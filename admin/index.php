@@ -1,8 +1,6 @@
 <?php
 /**
  * 管理后台首页：考试管理
- *
- * ★ 已加固：进行中的考试不允许删除（会破坏正在答题的考生的状态）
  */
 require dirname(__DIR__) . '/lib/bootstrap.php';
 $u = require_login(array('admin'));
@@ -11,18 +9,6 @@ $u = require_login(array('admin'));
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('do') === 'del') {
     csrf_check();
     $id = (int)post('id');
-    $target = get_exam($id);
-
-    if (!$target) {
-        flash('考试不存在', 'err');
-        redirect('admin/index.php');
-    }
-    /* 进行中的考试不允许删除：会中断正在答题的学生的计时与答卷 */
-    if ($target['status'] === 'running') {
-        flash('这场考试正在进行中，不能删除。请先在考试看板里点「统一收卷」。', 'err');
-        redirect('admin/index.php');
-    }
-
     $files = db_all('SELECT file_path FROM uploads WHERE exam_id = ?', array($id));
     foreach ($files as $f) {
         $abs = APP_ROOT . '/uploads/' . $f['file_path'];
@@ -32,6 +18,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('do') === 'del') {
     db_exec('DELETE FROM grading WHERE exam_id = ?', array($id));
     db_exec('DELETE FROM answers WHERE exam_id = ?', array($id));
     db_exec('DELETE FROM exam_students WHERE exam_id = ?', array($id));
+    db_exec('DELETE FROM exam_device_locks WHERE exam_id = ?', array($id));
     db_exec('DELETE FROM exam_questions WHERE exam_id = ?', array($id));
     db_exec('DELETE FROM exams WHERE id = ?', array($id));
     log_event('admin', '删除考试 #' . $id);
@@ -45,14 +32,14 @@ $exams = db_all('SELECT e.*,
     (SELECT COUNT(*) FROM exam_students es WHERE es.exam_id = e.id) AS scnt
     FROM exams e ORDER BY e.id DESC');
 
-$qcntAll = (int)db_val('SELECT COUNT(*) FROM questions', array(), 0);
+$qcntAll = (int)db_val('SELECT COUNT(*) FROM questions WHERE archived_at IS NULL', array(), 0);
 $uCnt    = (int)db_val("SELECT COUNT(*) FROM users WHERE role='student'", array(), 0);
 $statusText = array('draft' => array('未发布', 'gray'), 'ready' => array('待开考', 'orange'),
                     'running' => array('考试中', 'green'), 'finished' => array('已结束', 'gray'));
 
 /* 各题型题量 */
 $typeCnt = array();
-foreach (db_all('SELECT type, COUNT(*) c FROM questions GROUP BY type') as $r) {
+foreach (db_all('SELECT type, COUNT(*) c FROM questions WHERE archived_at IS NULL GROUP BY type') as $r) {
     $typeCnt[$r['type']] = (int)$r['c'];
 }
 ?>
@@ -62,19 +49,19 @@ foreach (db_all('SELECT type, COUNT(*) c FROM questions GROUP BY type') as $r) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>管理后台</title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
-<div class="topbar">
-  <div class="brand">管理后台<small><?php echo h(setting('site_name')); ?></small></div>
+<header class="topbar">
+  <h1 class="brand">管理后台<small><?php echo h(setting('site_name')); ?></small></h1>
   <div class="spacer"></div>
   <span class="who"><?php echo h($u['name']); ?>（管理员）</span>
   <a href="<?php echo h(base_url('teacher/index.php')); ?>">考试看板</a>
   <a href="<?php echo h(base_url('password.php')); ?>">改密码</a>
   <a href="<?php echo h(base_url('logout.php')); ?>">退出</a>
-</div>
+</header>
 
-<div class="wrap">
+<main class="wrap">
   <?php $f = take_flash(); if ($f): ?>
     <div class="alert <?php echo h($f['type']); ?>"><?php echo h($f['msg']); ?></div>
   <?php endif; ?>
@@ -116,7 +103,6 @@ foreach (db_all('SELECT type, COUNT(*) c FROM questions GROUP BY type') as $r) {
       <?php endif; ?>
       <?php foreach ($exams as $e):
           $st = isset($statusText[$e['status']]) ? $statusText[$e['status']] : array($e['status'], 'gray');
-          $isRunning = ($e['status'] === 'running');
       ?>
         <tr>
           <td class="muted"><?php echo (int)$e['id']; ?></td>
@@ -131,18 +117,15 @@ foreach (db_all('SELECT type, COUNT(*) c FROM questions GROUP BY type') as $r) {
           <td class="center"><?php echo (int)$e['duration_min']; ?>′</td>
           <td class="center small"><?php echo h(fmt_dt($e['open_at'] ? $e['open_at'] : $e['plan_start'])); ?></td>
           <td class="center nowrap">
-            <a class="btn sm ghost" href="exam_edit.php?id=<?php echo (int)$e['id']; ?>">编辑/组卷</a>
+            <a class="btn sm ghost" href="exam_paper_editor.php?id=<?php echo (int)$e['id']; ?>">可视化组卷</a>
+            <a class="btn sm ghost" href="exam_edit.php?id=<?php echo (int)$e['id']; ?>">考试设置</a>
             <a class="btn sm ghost" href="<?php echo h(base_url('teacher/index.php?exam_id=' . (int)$e['id'])); ?>">看板</a>
-            <?php if ($isRunning): ?>
-              <span class="small muted" title="考试进行中，不能删除。请先在考试看板里点「统一收卷」。">进行中</span>
-            <?php else: ?>
-              <form method="post" style="display:inline" onsubmit="return confirm('删除后本场考试的所有答卷、评分与附件都会一并删除，且不可恢复。确定吗？')">
-                  <?php echo csrf_field(); ?>
-                  <input type="hidden" name="do" value="del">
-                  <input type="hidden" name="id" value="<?php echo (int)$e['id']; ?>">
-                  <button class="btn sm danger" type="submit">删除</button>
-              </form>
-            <?php endif; ?>
+            <form method="post" style="display:inline" onsubmit="return confirm('删除后本场考试的所有答卷、评分与附件都会一并删除，且不可恢复。确定吗？')">
+                <?php echo csrf_field(); ?>
+                <input type="hidden" name="do" value="del">
+                <input type="hidden" name="id" value="<?php echo (int)$e['id']; ?>">
+                <button class="btn sm danger" type="submit">删除</button>
+            </form>
           </td>
         </tr>
       <?php endforeach; ?>
@@ -153,10 +136,10 @@ foreach (db_all('SELECT type, COUNT(*) c FROM questions GROUP BY type') as $r) {
 
   <div class="card tight">
     <div class="small muted" style="line-height:2">
-      工作顺序建议：① 题库管理里确认题目齐全 → ② 新建考试，用「整卷快捷组卷 / 按题型批量选题」组卷 → ③ 分配考生 →
+      工作顺序建议：① 题库管理里确认题目齐全 → ② 新建考试，用“可视化组卷”加题、看预览并编辑 → ③ 分配考生 →
       ④ 考试前到看板点「开考」 → ⑤ 收卷后阅卷、导出成绩。
     </div>
   </div>
-</div>
+</main>
 </body>
 </html>

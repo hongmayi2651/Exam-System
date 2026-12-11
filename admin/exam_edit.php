@@ -38,7 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 VALUES (?,?,?,?,?,?,?,?,?)',
                 array($title, $subject, $duration, $total, $notice, $planVal, 'draft', $u['id'], now()));
             flash('考试已创建，接下来选题和分配考生', 'ok');
-            redirect('admin/exam_edit.php?id=' . $newId);
+            redirect('admin/exam_paper_editor.php?id=' . $newId);
         }
     }
 
@@ -69,16 +69,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             });
         }
 
-        db_exec('DELETE FROM exam_questions WHERE exam_id = ?', array($id));
-        $seq = 1;
-        foreach ($rows as $r) {
-            db_insert('INSERT INTO exam_questions (exam_id, question_id, section, seq, score) VALUES (?,?,?,?,?)',
-                array($id, $r[0], $r[1], $seq, $r[2]));
-            $seq++;
+        $pdo = db();
+        $pdo->beginTransaction();
+        try {
+            $existing = array();
+            foreach (db_all('SELECT question_id FROM exam_questions WHERE exam_id = ?', array($id)) as $er) {
+                $existing[(int)$er['question_id']] = true;
+            }
+
+            $seq = 1;
+            $keep = array();
+            foreach ($rows as $r) {
+                $qid = (int)$r[0];
+                $keep[$qid] = true;
+                if (isset($existing[$qid])) {
+                    // 只更新卷面属性，保留本卷题目内容覆盖 content_json。
+                    db_exec('UPDATE exam_questions SET section=?, seq=?, score=? WHERE exam_id=? AND question_id=?',
+                        array($r[1], $seq, $r[2], $id, $qid));
+                } else {
+                    db_insert('INSERT INTO exam_questions (exam_id, question_id, section, seq, score, content_json)
+                               VALUES (?,?,?,?,?,NULL)',
+                        array($id, $qid, $r[1], $seq, $r[2]));
+                }
+                $seq++;
+            }
+
+            foreach ($existing as $qid => $ignored) {
+                if (!isset($keep[$qid])) {
+                    db_exec('DELETE FROM exam_questions WHERE exam_id=? AND question_id=?', array($id, $qid));
+                }
+            }
+            $pdo->commit();
+        } catch (Exception $e) {
+            $pdo->rollBack();
+            flash('保存试卷失败：' . $e->getMessage(), 'err');
+            redirect('admin/exam_edit.php?id=' . $id);
         }
+
+        refresh_exam_scores($id);
+        db_exec('UPDATE exams SET updated_at=? WHERE id=?', array(now(), $id));
         $sum = 0;
         foreach ($rows as $r) { $sum += $r[2]; }
-        flash('试卷已保存：' . count($rows) . ' 题，合计 ' . fmt_num($sum) . ' 分', 'ok');
+        flash('试卷已保存：' . count($rows) . ' 题，合计 ' . fmt_num($sum)
+            . ' 分；本卷自定义题目内容已保留', 'ok');
         redirect('admin/exam_edit.php?id=' . $id);
     }
 
@@ -151,8 +184,14 @@ $chapters = array();   // 每个题型下出现过的章节
 $difficulties = array();
 if ($exam) {
     foreach (type_list() as $t) {
+        // 正常题库只显示未归档题；本卷已选的归档题仍需保留显示，避免编辑旧卷时被静默移除。
         $bank[$t] = db_all('SELECT id, type, chapter, topic, difficulty, stem, default_score
-                              FROM questions WHERE type = ? ORDER BY id ASC', array($t));
+                              FROM questions
+                             WHERE type = ?
+                               AND (archived_at IS NULL OR id IN (
+                                   SELECT question_id FROM exam_questions WHERE exam_id = ?
+                               ))
+                             ORDER BY id ASC', array($t, $id));
         $chapters[$t] = array();
         foreach ($bank[$t] as $q) {
             $ch = trim((string)$q['chapter']);
@@ -165,10 +204,16 @@ if ($exam) {
 
 $picked = array();
 $pickedScore = array();
+$customized = array();
+$customData = array();
 if ($exam) {
-    foreach (db_all('SELECT question_id, score FROM exam_questions WHERE exam_id = ?', array($id)) as $r) {
+    foreach (db_all('SELECT question_id, score, content_json FROM exam_questions WHERE exam_id = ?', array($id)) as $r) {
         $picked[(int)$r['question_id']] = true;
         $pickedScore[(int)$r['question_id']] = $r['score'];
+        if (!empty($r['content_json'])) {
+            $customized[(int)$r['question_id']] = true;
+            $customData[(int)$r['question_id']] = jdec($r['content_json']);
+        }
     }
 }
 $planVal = $exam && $exam['plan_start'] ? date('Y-m-d\TH:i', strtotime($exam['plan_start'])) : '';
@@ -183,7 +228,7 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title><?php echo $exam ? '编辑考试' : '新建考试'; ?></title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 </head>
 <body>
 <div class="topbar">
@@ -247,7 +292,11 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
 
   <!-- ============ 组卷 ============ -->
   <div class="card">
-    <h2>试卷题目<span class="sub">可直接按题型批量选题，再逐题微调；保存后按 单选→判断→简答→实操 自动排号</span></h2>
+    <h2>试卷题目<span class="sub">发布后仍可加题、删题、调分，并单独编辑本卷题目内容</span></h2>
+    <div class="alert info" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <span style="flex:1">推荐使用左侧题目导航 + 右侧试卷预览的可视化编辑器，逐题查看并编辑。</span>
+      <a class="btn" href="exam_paper_editor.php?id=<?php echo $id; ?>">打开可视化试卷编辑</a>
+    </div>
 
     <div class="alert <?php echo abs($curSum - (float)$exam['total_score']) < 0.01 ? 'ok' : 'warn'; ?>">
       当前已选 <strong><?php echo count($picked); ?></strong> 题，合计
@@ -276,7 +325,7 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
         <?php endforeach; ?>
         <button type="button" class="btn" id="btnQuickPick">一键随机抽题</button>
         <button type="button" class="btn ghost" id="btnQuickClear">清空整卷</button>
-        <span class="small muted">建议 20×1 + 10×1 + 4×5 + 5×10 = 100 分</span>
+        <span class="small muted">按题型填写题数与分值，保存时核对卷面合计</span>
       </div>
     </div>
 
@@ -349,7 +398,8 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
                 $qid = (int)$q['id'];
                 $isP = isset($picked[$qid]);
                 $sc  = $isP ? $pickedScore[$qid] : ($q['default_score'] > 0 ? $q['default_score'] : 1);
-                $st  = mb_substr(trim(preg_replace('/\s+/u', ' ', $q['stem'])), 0, 70);
+                $showQ = ($isP && isset($customData[$qid])) ? $customData[$qid] : $q;
+                $st  = mb_substr(trim(preg_replace('/\s+/u', ' ', (string)$showQ['stem'])), 0, 70);
             ?>
               <tr data-qid="<?php echo $qid; ?>" data-diff="<?php echo (int)$q['difficulty']; ?>"
                   data-chapter="<?php echo h($q['chapter']); ?>">
@@ -358,7 +408,16 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
                 </td>
                 <td>
                   <div class="small"><?php echo h($st); ?></div>
-                  <div class="small muted">#<?php echo $qid; ?> · <?php echo h($q['topic']); ?> · <?php echo h($q['chapter']); ?></div>
+                  <div class="small muted">#<?php echo $qid; ?> · <?php echo h(isset($showQ['topic']) ? $showQ['topic'] : $q['topic']); ?> · <?php echo h(isset($showQ['chapter']) ? $showQ['chapter'] : $q['chapter']); ?></div>
+                  <?php if ($isP): ?>
+                    <div class="small mt10">
+                      <?php if (isset($customized[$qid])): ?>
+                        <span class="badge green">本卷已修改</span>
+                      <?php endif; ?>
+                      <a class="btn sm ghost" href="exam_question_edit.php?exam_id=<?php echo $id; ?>&question_id=<?php echo $qid; ?>">编辑本卷内容</a>
+                      <button class="btn sm danger remove-pick" type="button" data-type="<?php echo $t; ?>" data-qid="<?php echo $qid; ?>">移除</button>
+                    </div>
+                  <?php endif; ?>
                 </td>
                 <td class="center small"><?php echo h(isset($dMap[(int)$q['difficulty']]) ? $dMap[(int)$q['difficulty']] : '中'); ?></td>
                 <td class="center">
@@ -433,13 +492,18 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
   <!-- 发布 -->
   <div class="card">
     <h2>发布与开考</h2>
+    <?php if (in_array($exam['status'], array('ready', 'running'), true)): ?>
+      <div class="alert info">
+        这是一张已发布试卷。可继续增加、删除、调整题目和分值，也可点“编辑本卷内容”修改题干、选项、答案及主观题评分点；这些修改只作用于当前试卷，不改共享题库。
+      </div>
+    <?php endif; ?>
     <div class="inline">
       <?php if ($exam['status'] === 'draft'): ?>
         <form method="post" style="display:inline">
           <?php echo csrf_field(); ?><input type="hidden" name="act" value="publish">
           <button class="btn">发布试卷</button>
         </form>
-        <span class="small muted">发布后才能到看板点「开考」。发布后仍可撤回修改。</span>
+        <span class="small muted">发布后才能到看板点「开考」。发布后仍可继续编辑题目。</span>
       <?php elseif ($exam['status'] === 'ready'): ?>
         <form method="post" style="display:inline">
           <?php echo csrf_field(); ?><input type="hidden" name="act" value="unpublish">
@@ -451,7 +515,7 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
       <?php endif; ?>
     </div>
     <?php if ($exam['status'] === 'running'): ?>
-      <div class="alert warn mt10">考试进行中。修改题目不会影响已开始的考生，但可能造成卷面不一致，建议不要在中途改。</div>
+      <div class="alert warn mt10">考试进行中。增删题和改分会立即影响后续刷新，已交卷考生的客观分也会重新计算；除非是纠错，否则建议收卷后再改。</div>
     <?php endif; ?>
   </div>
 
@@ -592,6 +656,14 @@ $dMap = array(1 => '易', 2 => '中', 3 => '难');
     });
     b.addEventListener('input', function (e) {
       if (e.target.classList.contains('sc-input')) { refreshAll(); }
+    });
+
+    b.addEventListener('click', function (e) {
+      if (!e.target.classList.contains('remove-pick')) return;
+      var tr = e.target.closest('tr[data-qid]');
+      if (!tr) return;
+      tr.querySelector('.cb').checked = false;
+      refreshAll();
     });
   });
 

@@ -1,6 +1,6 @@
 /* ===================================================================
    Linux 服务器配置与管理 考试系统 · 答题页脚本
-   ================================================================== */
+   =================================================================== */
 (function () {
   'use strict';
 
@@ -11,7 +11,6 @@
   var stateEl = document.getElementById('saveState');
   var submitted = false;
   var saveTimers = {};
-  var blurWarned = false;   /* 页面级标记：切屏超限只提醒一次，不重复弹窗 */
 
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -234,6 +233,9 @@
       renderAtt(qid, d);
       setState('已上传', 'saved');
       refreshCardState(qid);
+      if (d.risk_warning && d.msg) {
+        alert(d.msg);
+      }
     }).catch(function () {
       if (ph.parentNode) box.removeChild(ph);
       alert('上传失败，请检查网络或文件大小');
@@ -390,9 +392,8 @@
       if (d && d.ok && typeof d.blur_count === 'number') {
         var el = document.getElementById('blurCnt');
         if (el) el.textContent = d.blur_count;
-        /* 超限提醒：页面级只弹一次，避免每次切屏回来都骚扰 */
-        if (d.over_limit && !blurWarned) {
-          blurWarned = true;
+        if (d.over_limit && !d._warned) {
+          d._warned = true;
           alert('注意：切换窗口已达 ' + d.blur_count + ' 次，超过 ' + CFG.blurLimit + ' 次将记录在案并提示监考教师。');
         }
       }

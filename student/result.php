@@ -33,7 +33,7 @@ $typeText = isset($tmap[$es['submit_type']]) ? $tmap[$es['submit_type']] : '已�
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>交卷成功</title>
-<link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+<link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 <style>
 .done-wrap{max-width:620px;margin:0 auto;padding:56px 22px}
 .done-card{background:#fff;border-radius:12px;box-shadow:0 2px 18px rgba(20,40,80,.08);padding:40px 40px 32px;text-align:center}

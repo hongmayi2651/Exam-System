@@ -3,11 +3,6 @@
 --  适用：MySQL 5.7 / 8.0，MariaDB 10.3+
 --  用法：mysql -u root -p < install.sql
 --        或在 phpMyAdmin / Navicat 中整段执行
---
---  ★ 安全说明：本脚本已改为幂等版本，重复执行不会删除已有数据。
---    所有表使用 CREATE TABLE IF NOT EXISTS，初始数据使用 INSERT IGNORE。
---    如确需重建（清空重来），请先手动 mysqldump 备份，然后
---    再执行文件末尾注释里的 "强制重建" 段。
 -- =====================================================================
 
 SET NAMES utf8mb4;
@@ -22,7 +17,8 @@ USE `linux_exam`;
 -- ---------------------------------------------------------------------
 -- 1. 班级
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `classes` (
+DROP TABLE IF EXISTS `classes`;
+CREATE TABLE `classes` (
   `id`         INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `name`       VARCHAR(50)  NOT NULL COMMENT '班级名称，如 25计网1班',
   `remark`     VARCHAR(200) DEFAULT NULL,
@@ -34,7 +30,8 @@ CREATE TABLE IF NOT EXISTS `classes` (
 -- ---------------------------------------------------------------------
 -- 2. 用户（管理员 / 教师 / 学生）
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `users` (
+DROP TABLE IF EXISTS `users`;
+CREATE TABLE `users` (
   `id`             INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `username`       VARCHAR(50)  NOT NULL COMMENT '登录名，学生用学号',
   `name`           VARCHAR(50)  NOT NULL COMMENT '真实姓名',
@@ -56,7 +53,8 @@ CREATE TABLE IF NOT EXISTS `users` (
 -- ---------------------------------------------------------------------
 -- 3. 题库（题型：单选 / 判断 / 简答 / 实操）
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `questions` (
+DROP TABLE IF EXISTS `questions`;
+CREATE TABLE `questions` (
   `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `type`        ENUM('single','judge','short','practical') NOT NULL
                 COMMENT '单选/判断/简答/实操',
@@ -72,10 +70,12 @@ CREATE TABLE IF NOT EXISTS `questions` (
   `pract_steps` TEXT         DEFAULT NULL COMMENT '实操任务要求（纯文本，换行分段）',
   `pract_shots` TEXT         DEFAULT NULL COMMENT 'JSON 截图/附件清单: [{"no":"①","desc":"..."}]',
   `default_score` DECIMAL(4,1) NOT NULL DEFAULT 0 COMMENT '默认分值',
+  `archived_at` DATETIME     DEFAULT NULL COMMENT '题库归档时间；空=正常，非空=从题库隐藏但保留历史试卷引用',
   `created_at`  DATETIME     NOT NULL,
   `updated_at`  DATETIME     DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_type` (`type`),
+  KEY `idx_archived_at` (`archived_at`),
   KEY `idx_topic` (`topic`),
   KEY `idx_chapter` (`chapter`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='题库';
@@ -83,7 +83,8 @@ CREATE TABLE IF NOT EXISTS `questions` (
 -- ---------------------------------------------------------------------
 -- 4. 考试
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `exams` (
+DROP TABLE IF EXISTS `exams`;
+CREATE TABLE `exams` (
   `id`           INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `title`        VARCHAR(100) NOT NULL,
   `subject`      VARCHAR(50)  NOT NULL DEFAULT 'Linux服务器配置与管理',
@@ -105,13 +106,15 @@ CREATE TABLE IF NOT EXISTS `exams` (
 -- ---------------------------------------------------------------------
 -- 5. 试卷题目（某场考试包含哪些题、顺序、分值）
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `exam_questions` (
+DROP TABLE IF EXISTS `exam_questions`;
+CREATE TABLE `exam_questions` (
   `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `exam_id`     INT UNSIGNED NOT NULL,
   `question_id` INT UNSIGNED NOT NULL,
   `section`     ENUM('single','judge','short','practical') NOT NULL,
   `seq`         INT          NOT NULL COMMENT '卷面顺序，从1开始',
   `score`       DECIMAL(4,1) NOT NULL COMMENT '本卷该题分值（可覆盖题库默认分）',
+  `content_json` MEDIUMTEXT  DEFAULT NULL COMMENT '本卷题目内容覆盖 JSON；空=沿用题库',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_exam_question` (`exam_id`,`question_id`),
   KEY `idx_exam_seq` (`exam_id`,`seq`)
@@ -120,7 +123,8 @@ CREATE TABLE IF NOT EXISTS `exam_questions` (
 -- ---------------------------------------------------------------------
 -- 6. 考生与答卷状态
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `exam_students` (
+DROP TABLE IF EXISTS `exam_students`;
+CREATE TABLE `exam_students` (
   `id`               INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `exam_id`          INT UNSIGNED NOT NULL,
   `student_id`       INT UNSIGNED NOT NULL,
@@ -133,6 +137,8 @@ CREATE TABLE IF NOT EXISTS `exam_students` (
                      COMMENT 'manual主动交卷 timeout超时自动 force教师强制',
   `ip`               VARCHAR(45)  DEFAULT NULL,
   `session_token`    VARCHAR(64)  DEFAULT NULL,
+  `random_seed`      VARCHAR(64)  DEFAULT NULL COMMENT '学生试卷题序随机种子',
+  `option_seed`      VARCHAR(64)  DEFAULT NULL COMMENT '学生单选选项随机种子',
   `blur_count`       INT          NOT NULL DEFAULT 0 COMMENT '切屏次数',
   `blur_seconds`     INT          NOT NULL DEFAULT 0 COMMENT '切屏累计秒数',
   `score_objective`  DECIMAL(5,1) NOT NULL DEFAULT 0 COMMENT '客观题得分',
@@ -146,9 +152,27 @@ CREATE TABLE IF NOT EXISTS `exam_students` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='考生答卷状态';
 
 -- ---------------------------------------------------------------------
--- 7. 答案（每生每题一行，答题过程中不断更新）
+-- 7. 考试终端锁（同一浏览器终端在同场考试只对应一名考生）
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `answers` (
+DROP TABLE IF EXISTS `exam_device_locks`;
+CREATE TABLE `exam_device_locks` (
+  `exam_id`        INT UNSIGNED NOT NULL,
+  `device_hash`    CHAR(64) NOT NULL,
+  `student_id`     INT UNSIGNED NOT NULL,
+  `started_at`     DATETIME NOT NULL,
+  `submitted_at`   DATETIME DEFAULT NULL,
+  `last_seen_at`   DATETIME NOT NULL,
+  `failed_attempts` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  `locked_until`   DATETIME DEFAULT NULL,
+  PRIMARY KEY (`exam_id`,`device_hash`),
+  KEY `idx_exam_student` (`exam_id`,`student_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='考试终端考生锁';
+
+-- ---------------------------------------------------------------------
+-- 8. 答案（每生每题一行，答题过程中不断更新）
+-- ---------------------------------------------------------------------
+DROP TABLE IF EXISTS `answers`;
+CREATE TABLE `answers` (
   `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `exam_id`     INT UNSIGNED NOT NULL,
   `student_id`  INT UNSIGNED NOT NULL,
@@ -164,9 +188,10 @@ CREATE TABLE IF NOT EXISTS `answers` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='答案';
 
 -- ---------------------------------------------------------------------
--- 8. 附件（实操题：粘贴的截图 + 任意类型附件）
+-- 9. 附件（实操题：粘贴的截图 + 任意类型附件）
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `uploads` (
+DROP TABLE IF EXISTS `uploads`;
+CREATE TABLE `uploads` (
   `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `exam_id`     INT UNSIGNED NOT NULL,
   `student_id`  INT UNSIGNED NOT NULL,
@@ -185,9 +210,10 @@ CREATE TABLE IF NOT EXISTS `uploads` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='实操题附件';
 
 -- ---------------------------------------------------------------------
--- 9. 人工评分（简答 / 实操）
+-- 10. 人工评分（简答 / 实操）
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `grading` (
+DROP TABLE IF EXISTS `grading`;
+CREATE TABLE `grading` (
   `id`          INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `exam_id`     INT UNSIGNED NOT NULL,
   `student_id`  INT UNSIGNED NOT NULL,
@@ -203,9 +229,31 @@ CREATE TABLE IF NOT EXISTS `grading` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='人工评分';
 
 -- ---------------------------------------------------------------------
--- 10. 行为日志
+-- 11. 防作弊风险证据与人工复核
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `logs` (
+DROP TABLE IF EXISTS `anti_cheat_flags`;
+CREATE TABLE `anti_cheat_flags` (
+  `id`          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `exam_id`     INT UNSIGNED NOT NULL,
+  `student_id`  INT UNSIGNED NOT NULL,
+  `question_id` INT UNSIGNED DEFAULT NULL,
+  `type`        VARCHAR(30) NOT NULL COMMENT 'exact_sha1/text_similarity',
+  `evidence`    TEXT DEFAULT NULL COMMENT 'JSON 证据，不等同于作弊结论',
+  `status`      ENUM('pending','reviewed','dismissed') NOT NULL DEFAULT 'pending',
+  `reviewed_by` INT UNSIGNED DEFAULT NULL,
+  `reviewed_at` DATETIME DEFAULT NULL,
+  `review_note` TEXT DEFAULT NULL,
+  `created_at`  DATETIME NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_exam_status` (`exam_id`,`status`,`created_at`),
+  KEY `idx_student` (`exam_id`,`student_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='防作弊风险证据';
+
+-- ---------------------------------------------------------------------
+-- 12. 行为日志
+-- ---------------------------------------------------------------------
+DROP TABLE IF EXISTS `logs`;
+CREATE TABLE `logs` (
   `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `exam_id`    INT UNSIGNED DEFAULT NULL,
   `student_id` INT UNSIGNED DEFAULT NULL,
@@ -219,9 +267,10 @@ CREATE TABLE IF NOT EXISTS `logs` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='行为日志';
 
 -- ---------------------------------------------------------------------
--- 11. 系统设置
+-- 13. 系统设置
 -- ---------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS `settings` (
+DROP TABLE IF EXISTS `settings`;
+CREATE TABLE `settings` (
   `k` VARCHAR(50)  NOT NULL,
   `v` TEXT         DEFAULT NULL,
   PRIMARY KEY (`k`)
@@ -231,9 +280,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
 -- 初始数据
 -- 默认管理员：admin / Admin@123   教师：teacher / Teacher@123
 -- ★ 首次登录后请立刻改密码
--- INSERT IGNORE：重复执行本脚本时，若账号/班级已存在则自动跳过，不会覆盖。
 -- ---------------------------------------------------------------------
-INSERT IGNORE INTO `settings` (`k`,`v`) VALUES
+INSERT INTO `settings` (`k`,`v`) VALUES
   ('site_name',        'Linux 服务器配置与管理 期末考试'),
   ('school_name',      '马鞍山职业技术学院'),
   ('blur_limit',       '5'),
@@ -241,11 +289,11 @@ INSERT IGNORE INTO `settings` (`k`,`v`) VALUES
   ('upload_max_count', '6'),
   ('force_pwd_change', '1');
 
-INSERT IGNORE INTO `classes` (`name`,`remark`,`created_at`) VALUES
-  ('25计网1班','',NOW()),
-  ('25计网2班','',NOW());
+INSERT INTO `classes` (`id`,`name`,`remark`,`created_at`) VALUES
+  (1,'25计网1班','',NOW()),
+  (2,'25计网2班','',NOW());
 
-INSERT IGNORE INTO `users` (`username`,`name`,`password`,`role`,`class_id`,`status`,`must_change_pwd`,`created_at`) VALUES
+INSERT INTO `users` (`username`,`name`,`password`,`role`,`class_id`,`status`,`must_change_pwd`,`created_at`) VALUES
   ('admin','系统管理员', '$2y$10$f3CbMpSPENtiRRmVRnnMSO9Q7T33AhsyV/BLWYevAlu/RkRRossw.','admin',NULL,1,1,NOW()),
   ('teacher','苏新',     '$2y$10$MABotRyjYEyArcgu.mSeguRNOqzhCEaemL5xgB/zXMB08JY/72bQS','teacher',NULL,1,1,NOW());
 
@@ -253,22 +301,4 @@ SET FOREIGN_KEY_CHECKS = 1;
 
 -- 初始密码：admin / Admin@123　　teacher / Teacher@123
 -- 上面的 password 字段已是实测可用的 bcrypt 哈希，导入后即可直接登录（首次登录会要求改密码）。
--- 如果换了 PHP 环境导致校验失败，用管理员登录后访问 install_check.php 点「重置初始密码」即可重新生成。
-
--- ---------------------------------------------------------------------
--- 强制重建（★ 危险：会清空所有数据，请谨慎）
--- 需要清空重来时，先备份：
---   mysqldump -u root -p linux_exam > backup_$(date +%Y%m%d).sql
--- 然后取消下面注释执行（或直接删库重建）：
--- ---------------------------------------------------------------------
--- DROP TABLE IF EXISTS `logs`;
--- DROP TABLE IF EXISTS `grading`;
--- DROP TABLE IF EXISTS `uploads`;
--- DROP TABLE IF EXISTS `answers`;
--- DROP TABLE IF EXISTS `exam_students`;
--- DROP TABLE IF EXISTS `exam_questions`;
--- DROP TABLE IF EXISTS `exams`;
--- DROP TABLE IF EXISTS `questions`;
--- DROP TABLE IF EXISTS `users`;
--- DROP TABLE IF EXISTS `classes`;
--- DROP TABLE IF EXISTS `settings`;
+-- 如果换了 PHP 环境导致校验失败，访问 install_check.php 点「重置初始密码」即可重新生成。

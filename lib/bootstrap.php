@@ -4,8 +4,7 @@
  */
 define('APP_ROOT', dirname(__DIR__));
 
-require APP_ROOT . '/lib/config.php';
-$CONFIG = app_config();
+$CONFIG = require APP_ROOT . '/config/config.php';
 
 date_default_timezone_set($CONFIG['site']['timezone']);
 mb_internal_encoding('UTF-8');
@@ -37,6 +36,7 @@ require APP_ROOT . '/lib/db.php';
 require APP_ROOT . '/lib/content.php';
 require APP_ROOT . '/lib/auth.php';
 require APP_ROOT . '/lib/grading.php';
+require APP_ROOT . '/lib/anti_cheat.php';
 
 // 目录保护（直接访问 lib/config 下的文件会走到这里）
 if (basename($_SERVER['SCRIPT_FILENAME']) === basename(__FILE__)) {

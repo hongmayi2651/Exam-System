@@ -8,7 +8,7 @@
 <?php if ($embed): ?>
   <style><?php echo $css; ?></style>
 <?php else: ?>
-  <link rel="stylesheet" href="<?php echo h(base_url('assets/css/app.css')); ?>">
+  <link rel="stylesheet" href="<?php echo h(asset_url('assets/css/app.css')); ?>">
 <?php endif; ?>
 </head>
 <body>
@@ -99,6 +99,7 @@
         <span class="badge blue"><?php echo h(type_label($q['type'])); ?></span>
         <span class="qscore"><?php echo paper_qscore($qScore, $full); ?></span>
         <?php if ($q['topic']): ?><span class="badge gray"><?php echo h($q['topic']); ?></span><?php endif; ?>
+        <?php if (!empty($q['is_customized']) && !$embed): ?><span class="badge orange">本卷已修改</span><?php endif; ?>
       </div>
 
       <div class="stem"><?php echo h($q['stem']); ?></div>
@@ -128,15 +129,6 @@
           </div>
         <?php endif; ?>
 
-      <?php elseif ($q['type'] === 'judge'): ?>
-        <div class="opt <?php echo $aNorm === 'T' ? 'sel' : ''; ?>">
-          <span class="k">√</span><span>正确（T）</span>
-        </div>
-        <div class="opt <?php echo $aNorm === 'F' ? 'sel' : ''; ?>">
-          <span class="k">×</span><span>错误（F）</span>
-        </div>
-        <div class="small mt10">正确答案：<strong><?php echo h($q['answer']); ?></strong><?php echo $a === '' ? '　（学生未作答）' : ''; ?></div>
-
       <?php elseif ($q['type'] === 'short'): ?>
         <div class="answer-box <?php echo $a === '' ? 'empty' : ''; ?>"><?php echo $a === '' ? '（未作答）' : h($a); ?></div>
         <?php if ($q['ref_answer']): ?>
@@ -154,7 +146,7 @@
           </div>
         <?php endif; ?>
         <?php if ($q['pract_shots']): ?>
-          <div class="small" style="color:#5b6472;font-weight:600;margin-bottom:6px">需提交的截图 / 附件</div>
+          <div class="small" style="color:#5b6472;font-weight:600;margin-bottom:6px">需提交的截图</div>
           <div class="shot-list" style="margin-bottom:12px">
             <?php foreach ($q['pract_shots'] as $s): ?>
               <span class="item"><?php echo h($s['no']); ?> <?php echo h($s['desc']); ?></span>
@@ -163,41 +155,20 @@
         <?php endif; ?>
         <div class="small" style="color:#5b6472;font-weight:600;margin-bottom:6px">学生作答（操作说明）</div>
         <div class="answer-box <?php echo $a === '' ? 'empty' : ''; ?>"><?php echo $a === '' ? '（未作答）' : h($a); ?></div>
-
         <?php if (!empty($shots[$qid])): ?>
           <div class="small" style="color:#5b6472;font-weight:600;margin:14px 0 6px">
-            提交的附件（<?php echo count($shots[$qid]); ?> 个）
+            提交的截图（<?php echo count($shots[$qid]); ?> 张）
           </div>
           <div class="shots">
-            <?php foreach ($shots[$qid] as $i => $f):
-                /* 图片内嵌 base64；其它类型或超大图片给下载链接 */
-                $isImg = paper_is_image($f);
-                $zipB  = isset($zipBase) ? $zipBase : 'images';
-                $fName = (isset($f['orig_name']) && $f['orig_name'] !== '') ? $f['orig_name'] : basename($f['file_path']);
-                $fSize = (isset($f['size']) && (int)$f['size'] > 0) ? fmt_size($f['size']) : '';
-            ?>
-            <?php if ($isImg): ?>
+            <?php foreach ($shots[$qid] as $i => $f): ?>
               <div class="shot">
-                <img src="<?php echo h(paper_image_src($f, $embed, $zipB)); ?>" alt="">
-                <div class="nm">图 <?php echo $i + 1; ?> · <?php echo h($fName); ?></div>
+                <img src="<?php echo h(paper_image_src($f, $embed)); ?>" alt="">
+                <div class="nm">图 <?php echo $i + 1; ?> · <?php echo h($f['orig_name']); ?></div>
               </div>
-            <?php else: ?>
-              <?php
-                /* 非图片附件：打包时用 ZIP 内相对路径，在线查看时用站点 URL */
-                $fHref = paper_file_href($f, $embed, $zipB);
-              ?>
-              <div class="shot">
-                <div class="nm">
-                  <a href="<?php echo h($fHref); ?>" download="<?php echo h($fName); ?>" title="下载查看">
-                    📎 附件 <?php echo $i + 1; ?> · <?php echo h($fName); ?>
-                  </a>
-                  <?php if ($fSize): ?><span class="sz"><?php echo h($fSize); ?></span><?php endif; ?>
-                </div>
-              </div>
-            <?php endif; ?>
+            <?php endforeach; ?>
           </div>
         <?php else: ?>
-          <div class="alert warn mt10">该生没有上传任何附件。</div>
+          <div class="alert warn mt10">该生没有上传任何截图。</div>
         <?php endif; ?>
         <?php if ($q['ref_answer']): ?>
           <details style="margin-top:12px">

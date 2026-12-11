@@ -119,6 +119,14 @@ $id = db_insert('INSERT INTO uploads (exam_id, student_id, question_id, orig_nam
           mb_substr($mime, 0, 90), $ext, $kind, (int)$f['size'], sha1_file($absFile), $src, now()));
 
 log_event('upload', '上传附件 ' . $relPath, $examId, $u['id']);
+list($riskWarning, $textMatch) = anti_cheat_check_upload(
+    $examId,
+    $u['id'],
+    $qid,
+    $id,
+    $relPath,
+    sha1_file($absFile)
+);
 
 json_out(array(
     'ok'        => true,
@@ -129,4 +137,8 @@ json_out(array(
     'kind'      => $kind,
     'size'      => (int)$f['size'],
     'size_text' => fmt_size($f['size']),
+    'risk_warning' => $riskWarning,
+    'msg'       => $riskWarning
+        ? '系统发现该附件可能与另一份答卷高度相似，请确认这是你本人提交的原始文件。'
+        : '',
 ));

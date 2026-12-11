@@ -2,8 +2,6 @@
 /**
  * 成绩导出：CSV / XLS(HTML 表格)
  * export.php?exam_id=1&fmt=csv|xls
- *
- * ★ 性能：所有逐人查询合并为每张表一次全量查询，避免 40 人 × 3 次 = 120 次往返
  */
 require dirname(__DIR__) . '/lib/bootstrap.php';
 $u = require_login(array('teacher', 'admin'));
@@ -26,26 +24,27 @@ $students = db_all(
 );
 $questions = exam_questions($examId);
 
-/* 一次查回本场所有客观题得分 / 主观题得分 / 附件数 */
-$scoreMap = array();
-foreach (db_all('SELECT student_id, question_id, score FROM answers WHERE exam_id = ?',
-                array($examId)) as $a) {
-    $scoreMap[(int)$a['student_id']][(int)$a['question_id']] = $a['score'];
-}
-foreach (db_all('SELECT student_id, question_id, score FROM grading WHERE exam_id = ?',
-                array($examId)) as $g) {
-    $scoreMap[(int)$g['student_id']][(int)$g['question_id']] = $g['score'];
-}
-$attMap = array();
-foreach (db_all('SELECT student_id, COUNT(*) c FROM uploads WHERE exam_id = ? GROUP BY student_id',
-                array($examId)) as $r) {
-    $attMap[(int)$r['student_id']] = (int)$r['c'];
-}
-
 $statusText = array(
     'assigned' => '未开始', 'ongoing' => '答题中',
     'submitted' => '已交卷待阅', 'graded' => '已阅卷',
 );
+
+// 每题得分 map
+$scoreMap = array();
+$attMap   = array();
+foreach ($students as $s) {
+    $sid = (int)$s['student_id'];
+    foreach (db_all('SELECT question_id, score FROM answers WHERE exam_id = ? AND student_id = ?',
+                array($examId, $sid)) as $a) {
+        $scoreMap[$sid][(int)$a['question_id']] = $a['score'];
+    }
+    foreach (db_all('SELECT question_id, score FROM grading WHERE exam_id = ? AND student_id = ?',
+                array($examId, $sid)) as $g) {
+        $scoreMap[$sid][(int)$g['question_id']] = $g['score'];
+    }
+    $attMap[$sid] = (int)db_val('SELECT COUNT(*) FROM uploads WHERE exam_id = ? AND student_id = ?',
+        array($examId, $sid), 0);
+}
 
 $headers = array('学号', '姓名', '班级', '状态', '开始时间', '交卷时间', '用时(分)', '交卷方式', '切屏次数', '附件数');
 foreach ($questions as $q) {
@@ -69,8 +68,7 @@ foreach ($students as $s) {
         isset($statusText[$s['status']]) ? $statusText[$s['status']] : $s['status'],
         (string)$s['start_at'], (string)$s['submit_at'], $used,
         isset($tmap[$s['submit_type']]) ? $tmap[$s['submit_type']] : '',
-        (int)$s['blur_count'],
-        isset($attMap[$sid]) ? $attMap[$sid] : 0,
+        (int)$s['blur_count'], $attMap[$sid],
     );
     foreach ($questions as $q) {
         $qid = (int)$q['id'];

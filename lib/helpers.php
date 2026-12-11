@@ -55,6 +55,14 @@ function base_url($path = '')
     return $path === '' ? $base : $base . '/' . $path;
 }
 
+/** 静态资源 URL，自动附加文件修改时间以规避浏览器缓存 */
+function asset_url($path)
+{
+    $rel = ltrim(str_replace('\\', '/', (string)$path), '/');
+    $version = @filemtime(APP_ROOT . '/' . $rel);
+    return base_url($rel) . ($version ? '?v=' . $version : '');
+}
+
 /** JSON 输出并结束 */
 function json_out($data, $code = 200)
 {
@@ -157,6 +165,27 @@ function is_objective($type)
 function is_subjective($type)
 {
     return in_array($type, array('short', 'practical'), true);
+}
+
+/** 将题干中的个人信息占位符替换为当前学生信息 */
+function personalize_exam_text($text, $user)
+{
+    $username = isset($user['username']) ? (string)$user['username'] : '';
+    $name = isset($user['name']) ? (string)$user['name'] : '';
+    $pinyin = 'stu' . preg_replace('/[^A-Za-z0-9]/', '', $username);
+    $end2 = strlen($username) >= 2 ? substr($username, -2) : $username;
+    $end4 = strlen($username) >= 4 ? substr($username, -4) : $username;
+    $end6 = strlen($username) >= 6 ? substr($username, -6) : $username;
+
+    $replacements = array(
+        '{学号末2位}' => $end2,
+        '{学号末4位}' => $end4,
+        '{学号末6位}' => $end6,
+        '{学号}' => $username,
+        '{姓名}' => $name,
+        '{姓名拼音}' => $pinyin,
+    );
+    return strtr((string)$text, $replacements);
 }
 
 /* ===================================================================
