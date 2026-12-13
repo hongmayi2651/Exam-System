@@ -65,6 +65,26 @@ code,kbd{font-family:Consolas,"Courier New",monospace;background:#f0f3f8;padding
 .card h2{border-left:4px solid var(--blue);padding-left:10px;margin-bottom:16px}
 .card h2 .sub{font-size:12px;color:var(--text-3);font-weight:400;margin-left:8px}
 
+/* ---------- 考试看板：考试控制与常用操作 ---------- */
+.board-control-card h2,.board-tools-card h2{margin-bottom:12px}
+.board-open-form,.board-restart-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 18px;align-items:end}
+.board-class-picker{margin:0;min-width:0}
+.board-class-options{display:flex;flex-wrap:wrap;gap:8px}
+.board-class-option{padding:7px 12px;margin:0;align-items:center}
+.board-primary-action{min-width:110px;height:40px;align-self:end}
+.board-running-grid{
+  display:grid;grid-template-columns:minmax(150px,.7fr) minmax(150px,auto) minmax(220px,auto);
+  gap:12px;align-items:center
+}
+.board-deadline{display:flex;flex-direction:column;padding:8px 12px;background:#f8fafc;border-radius:6px;border:1px solid var(--line)}
+.board-deadline-label{font-size:12px;color:var(--text-3)}
+.board-deadline strong{font-size:17px;color:var(--blue-dark);font-variant-numeric:tabular-nums}
+.board-inline-action{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0}
+.board-delay-label{font-size:12px;color:var(--text-2);white-space:nowrap}
+.board-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.board-tools .btn{min-height:36px}
+.board-tools-divider{width:1px;height:28px;background:var(--line);margin:0 4px}
+
 /* ---------- 按钮 ---------- */
 .btn{
   display:inline-block;padding:8px 18px;border:1px solid transparent;border-radius:6px;
@@ -448,6 +468,8 @@ hr.sep{border:none;border-top:1px solid var(--line);margin:18px 0}
 @media (max-width:900px){
   .exam-layout{flex-direction:column;padding:14px 14px 70px}
   .exam-side{width:100%;position:static;order:-1}
+  .board-running-grid{grid-template-columns:1fr 1fr}
+  .board-deadline{grid-column:1/-1}
   .grade-layout{flex-direction:column;height:auto}
   .grade-list{width:100%;max-height:200px}
   .grade-side{width:100%;border-left:none;border-top:1px solid var(--line)}
@@ -467,6 +489,14 @@ hr.sep{border:none;border-top:1px solid var(--line);margin:18px 0}
   .wrap,.wrap-narrow{padding:14px}
   .card{padding:16px;margin-bottom:14px}
   .card.tight{padding:12px}
+  .board-open-form,.board-restart-form{grid-template-columns:1fr}
+  .board-primary-action{width:100%}
+  .board-running-grid{grid-template-columns:1fr}
+  .board-inline-action{justify-content:stretch;flex-wrap:wrap}
+  .board-inline-action .btn{flex:1}
+  .board-tools{display:grid;grid-template-columns:1fr 1fr}
+  .board-tools .btn{width:100%}
+  .board-tools-divider{display:none}
   .exam-head{position:static;flex-wrap:wrap;padding:12px 14px;gap:9px}
   .exam-head .spacer{display:none}
   .exam-head .timer{font-size:18px;padding:3px 10px}

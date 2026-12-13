@@ -90,6 +90,118 @@ switch ($do) {
         }
         break;
 
+    case 'restart':
+        // 已结束考试重新开考：清空本场上一轮答卷、评分、附件和终端锁，重新计时。
+        if ($exam['status'] !== 'finished') {
+            flash('只有已结束的考试才能重新开考', 'err');
+            break;
+        }
+        $qcnt = (int)db_val('SELECT COUNT(*) FROM exam_questions WHERE exam_id = ?', array($examId), 0);
+        if ($qcnt === 0) {
+            flash('试卷里还没有题目，不能重新开考', 'err');
+            break;
+        }
+        $classIds = isset($_POST['class_ids']) && is_array($_POST['class_ids'])
+            ? array_values(array_unique(array_filter(array_map('intval', $_POST['class_ids']), function ($id) {
+                return $id > 0;
+            })))
+            : array();
+        $validClasses = array();
+        if ($classIds) {
+            $in = implode(',', $classIds);
+            $validClasses = db_all("SELECT id FROM classes WHERE id IN ($in)");
+            if (count($validClasses) !== count($classIds)) {
+                flash('所选班级无效，请刷新后重试', 'err');
+                break;
+            }
+        }
+        $existing = (int)db_val('SELECT COUNT(*) FROM exam_students WHERE exam_id=?', array($examId), 0);
+        if (!$validClasses && $existing === 0) {
+            flash('请至少选择一个考试班级，或先分配考生', 'err');
+            break;
+        }
+
+        $pdo = db();
+        $pdo->beginTransaction();
+        try {
+            $uploadRows = db_all('SELECT file_path FROM uploads WHERE exam_id=?', array($examId));
+            db_exec('DELETE FROM grading WHERE exam_id=?', array($examId));
+            db_exec('DELETE FROM anti_cheat_flags WHERE exam_id=?', array($examId));
+            db_exec('DELETE FROM answers WHERE exam_id=?', array($examId));
+            db_exec('DELETE FROM uploads WHERE exam_id=?', array($examId));
+            db_exec('DELETE FROM exam_device_locks WHERE exam_id=?', array($examId));
+            db_exec(
+                "UPDATE exam_students SET
+                    status='assigned',
+                    start_at=NULL,
+                    deadline_at=NULL,
+                    submit_at=NULL,
+                    submit_type=NULL,
+                    ip=NULL,
+                    session_token=NULL,
+                    random_seed=NULL,
+                    option_seed=NULL,
+                    blur_count=0,
+                    blur_seconds=0,
+                    score_objective=0,
+                    score_subjective=NULL,
+                    score_total=NULL,
+                    graded_by=NULL,
+                    graded_at=NULL
+                 WHERE exam_id=?",
+                array($examId)
+            );
+
+            $added = 0;
+            if ($validClasses) {
+                $in = implode(',', array_map(function ($c) { return (int)$c['id']; }, $validClasses));
+                $students = db_all("SELECT id FROM users
+                                     WHERE role='student' AND status=1 AND class_id IN ($in)");
+                foreach ($students as $student) {
+                    $added += db_exec(
+                        'INSERT IGNORE INTO exam_students (exam_id,student_id,status) VALUES (?,?,?)',
+                        array($examId, (int)$student['id'], 'assigned')
+                    );
+                }
+            }
+
+            $openAt = now();
+            $closeAt = date('Y-m-d H:i:s', strtotime($openAt) + (int)$exam['duration_min'] * 60);
+            $updated = db_exec(
+                "UPDATE exams SET status='running', open_at=?, close_at=?, updated_at=? 
+                  WHERE id=? AND status='finished'",
+                array($openAt, $closeAt, now(), $examId)
+            );
+            if (!$updated) {
+                throw new Exception('考试状态已变化，未能重新开考');
+            }
+            $pdo->commit();
+
+            foreach ($uploadRows as $upload) {
+                $rel = isset($upload['file_path']) ? (string)$upload['file_path'] : '';
+                if ($rel !== '' && strpos($rel, '..') === false) {
+                    $abs = APP_ROOT . '/uploads/' . $rel;
+                    if (is_file($abs)) {
+                        @unlink($abs);
+                    }
+                }
+            }
+            $classNames = array();
+            foreach ($validClasses as $c) {
+                $classNames[] = db_val('SELECT name FROM classes WHERE id=?', array((int)$c['id']), '');
+            }
+            log_event('reopen', '重新开考并清空本场上一轮答卷、评分与附件；班级：'
+                . ($classNames ? implode('、', $classNames) : '沿用已分配名单')
+                . '；追加考生 ' . $added . ' 人', $examId, null);
+            flash('已重新开考并清空上一轮答卷，收卷时间 ' . fmt_dt($closeAt, 'H:i:s'), 'ok');
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            flash('重新开考失败：' . $e->getMessage(), 'err');
+        }
+        break;
+
     case 'close':
         $rows = db_all("SELECT student_id FROM exam_students WHERE exam_id = ? AND status IN ('ongoing','assigned')",
             array($examId));

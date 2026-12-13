@@ -120,20 +120,20 @@ $blurLimit = (int)setting('blur_limit', 5);
       <div class="stat"><div class="k">有切屏记录</div><div class="v"><?php echo $stat['blur']; ?></div></div>
     </div>
 
-    <div class="card tight flex gap10 aic" style="flex-wrap:wrap">
-      <strong class="small">考试控制：</strong>
+    <div class="card tight board-control-card">
+      <h2>考试控制</h2>
       <?php if ($exam['status'] === 'draft'): ?>
         <span class="small muted">考试尚未发布试卷，请先编辑考试并发布。</span>
       <?php elseif ($exam['status'] === 'ready'): ?>
-        <form method="post" action="exam_action.php" style="display:inline">
+        <form method="post" action="exam_action.php" class="board-open-form">
           <?php echo csrf_field(); ?>
           <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
           <input type="hidden" name="do" value="open">
-          <div class="form-row" style="margin:0 0 10px">
+          <div class="form-row board-class-picker">
             <label class="lbl">本场考试班级（可多选）</label>
-            <div class="flex gap10" style="flex-wrap:wrap">
+            <div class="board-class-options">
               <?php foreach ($classes as $c): ?>
-                <label class="opt" style="padding:6px 12px;margin:0">
+                <label class="opt board-class-option">
                   <input type="checkbox" name="class_ids[]" value="<?php echo (int)$c['id']; ?>">
                   <span><?php echo h($c['name']); ?>（<?php echo (int)$c['student_count']; ?> 人）</span>
                 </label>
@@ -142,33 +142,64 @@ $blurLimit = (int)setting('blur_limit', 5);
             </div>
             <div class="hint">所选班级的启用学生会追加到本场考生名单，已有逐人分配不会删除。开考后计时开始，无法暂停。</div>
           </div>
-          <button class="btn" onclick="return confirm('现在开考？已分配考生将开始计时 <?php echo (int)$exam['duration_min']; ?> 分钟。')">开 考</button>
+          <button class="btn board-primary-action" onclick="return confirm('现在开考？已分配考生将开始计时 <?php echo (int)$exam['duration_min']; ?> 分钟。')">开 考</button>
         </form>
       <?php elseif ($exam['status'] === 'running'): ?>
-        <form method="post" action="exam_action.php" style="display:inline">
-          <?php echo csrf_field(); ?>
-          <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
-          <input type="hidden" name="do" value="close">
-          <button class="btn danger" onclick="return confirm('收卷后将强制提交所有未交卷考生的答卷，确定吗？')">统一收卷</button>
-        </form>
-        <span class="small muted">或等到 <?php echo h(fmt_dt($exam['close_at'], 'H:i')); ?> 系统自动收卷。</span>
-        <form method="post" action="exam_action.php" class="inline" style="display:inline">
-          <?php echo csrf_field(); ?>
-          <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
-          <input type="hidden" name="do" value="reopen">
-          <input class="input sm" type="number" name="add_min" value="10" style="width:70px" title="延长分钟数">
-          <button class="btn sm ghost" type="submit">延长</button>
-        </form>
+        <div class="board-running-grid">
+          <div class="board-deadline">
+            <span class="board-deadline-label">预计收卷</span>
+            <strong><?php echo h(fmt_dt($exam['close_at'], 'H:i:s')); ?></strong>
+          </div>
+          <form method="post" action="exam_action.php" class="board-inline-action">
+            <?php echo csrf_field(); ?>
+            <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
+            <input type="hidden" name="do" value="close">
+            <button class="btn danger" onclick="return confirm('收卷后将强制提交所有未交卷考生的答卷，确定吗？')">统一收卷</button>
+          </form>
+          <form method="post" action="exam_action.php" class="board-inline-action">
+            <?php echo csrf_field(); ?>
+            <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
+            <input type="hidden" name="do" value="reopen">
+            <label class="board-delay-label">延长分钟</label>
+            <input class="input sm" type="number" name="add_min" value="10" min="1" style="width:76px" title="延长分钟数">
+            <button class="btn sm ghost" type="submit">延长</button>
+          </form>
+        </div>
       <?php else: ?>
-        <span class="badge gray">考试已结束</span>
+        <form method="post" action="exam_action.php" class="board-restart-form">
+          <?php echo csrf_field(); ?>
+          <input type="hidden" name="exam_id" value="<?php echo $examId; ?>">
+          <input type="hidden" name="do" value="restart">
+          <div class="form-row board-class-picker">
+            <label class="lbl">重新开考班级（可多选，可不选）</label>
+            <div class="board-class-options">
+              <?php foreach ($classes as $c): ?>
+                <label class="opt board-class-option">
+                  <input type="checkbox" name="class_ids[]" value="<?php echo (int)$c['id']; ?>">
+                  <span><?php echo h($c['name']); ?>（<?php echo (int)$c['student_count']; ?> 人）</span>
+                </label>
+              <?php endforeach; ?>
+            </div>
+            <div class="hint">重新开考会清空本场上一轮的答案、附件、评分、切屏记录和终端锁，并把已有考生重新设为未开始。所选班级启用学生会追加到本场名单。</div>
+          </div>
+          <button class="btn danger board-primary-action" onclick="return confirm('确定重新开考？上一轮答卷、附件和成绩将全部清空且无法恢复。')">
+            重新开考（清空上一轮）
+          </button>
+        </form>
       <?php endif; ?>
-      <div class="spacer" style="flex:1"></div>
-      <a class="btn ghost" href="export.php?exam_id=<?php echo $examId; ?>&fmt=csv">导出成绩 CSV</a>
-      <a class="btn ghost" href="export.php?exam_id=<?php echo $examId; ?>&fmt=xls">导出成绩 Excel</a>
-      <a class="btn ghost" href="preview.php?exam_id=<?php echo $examId; ?>">试卷预览</a>
-      <a class="btn ghost" href="pack_papers.php?exam_id=<?php echo $examId; ?>">打包下载全班答卷</a>
-      <a class="btn ghost" href="risk.php?exam_id=<?php echo $examId; ?>">风险复核</a>
-      <a class="btn" href="grade.php?exam_id=<?php echo $examId; ?>">进入阅卷</a>
+    </div>
+
+    <div class="card tight board-tools-card">
+      <h2>常用操作</h2>
+      <div class="board-tools">
+        <a class="btn ghost" href="preview.php?exam_id=<?php echo $examId; ?>">试卷预览</a>
+        <a class="btn ghost" href="pack_papers.php?exam_id=<?php echo $examId; ?>">打包下载全班答卷</a>
+        <a class="btn ghost" href="risk.php?exam_id=<?php echo $examId; ?>">风险复核</a>
+        <a class="btn" href="grade.php?exam_id=<?php echo $examId; ?>">进入阅卷</a>
+        <span class="board-tools-divider"></span>
+        <a class="btn ghost" href="export.php?exam_id=<?php echo $examId; ?>&fmt=csv">导出成绩 CSV</a>
+        <a class="btn ghost" href="export.php?exam_id=<?php echo $examId; ?>&fmt=xls">导出成绩 Excel</a>
+      </div>
     </div>
 
     <div class="card">
