@@ -301,17 +301,37 @@ $f = take_flash();
   </div>
 </div>
 
-<div class="lightbox" id="lightbox"><img src="" alt=""></div>
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="图片预览" aria-hidden="true">
+  <button class="lightbox-close" id="lightboxClose" type="button" aria-label="关闭图片预览">×</button>
+  <img src="" alt="图片预览">
+</div>
 
 <script>
 (function () {
   var lb = document.getElementById('lightbox');
-  document.addEventListener('click', function (e) {
-    if (e.target.tagName === 'IMG' && e.target.closest('.shot')) {
-      lb.querySelector('img').src = e.target.src;
+  var previewImg = lb.querySelector('img');
+  var closePreview = function () {
+    lb.classList.remove('show');
+    lb.setAttribute('aria-hidden', 'true');
+    previewImg.src = '';
+  };
+  var thumbnails = document.querySelectorAll('#teacherAtts .shot img');
+  for (var i = 0; i < thumbnails.length; i++) {
+    thumbnails[i].onclick = function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      previewImg.src = this.src;
       lb.classList.add('show');
-    } else if (e.target === lb || e.target.parentNode === lb) {
-      lb.classList.remove('show');
+      lb.setAttribute('aria-hidden', 'false');
+    };
+  }
+  document.getElementById('lightboxClose').onclick = closePreview;
+  lb.onclick = function (e) {
+    if (e.target === lb) closePreview();
+  };
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && lb.classList.contains('show')) {
+      closePreview();
     }
   });
 
